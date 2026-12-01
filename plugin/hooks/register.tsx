@@ -557,7 +557,7 @@ const replyButtons = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['
 }
 
 const SAY = '/usr/bin/say'
-const player = { stream: null as ReturnType<EngineInterface['process']['spawn']> | null, key: '', lines: [] as string[], at: 0, run: 0 }
+const player = { stream: null as ReturnType<EngineInterface['process']['spawn']> | null, key: '', run: 0 }
 
 const listenButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, reply: string): RenderElement | null => {
   if (!style.listenButton) return null
@@ -568,59 +568,41 @@ const listenButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['
   const failed = (e: unknown) => $.ui.toast(`▶ listen: ${e instanceof Error ? e.message : String(e)}`)
   return (
     <el.Box key="listen" columnGap={1}>
-      {playing ? <el.Button key="slower" {...look} label="−" onPress={() => void changeRate($, rate, -1).catch(failed)} /> : null}
-      {playing ? <el.Text key="rate" dimColor>{rateLabel(rate)}</el.Text> : null}
-      {playing ? <el.Button key="faster" {...look} label="+" onPress={() => void changeRate($, rate, 1).catch(failed)} /> : null}
-      <el.Button key="toggle" {...look} label={playing ? '⏸ pause' : '▶ listen'} onPress={() => void pressListen($, reply, style.listenRate).catch(failed)} />
+      {playing ? null : <el.Button key="slower" {...look} label="−" onPress={() => void changeRate($, rate, -1).catch(failed)} />}
+      {playing ? null : <el.Text key="rate" dimColor>{rateLabel(rate)}</el.Text>}
+      {playing ? null : <el.Button key="faster" {...look} label="+" onPress={() => void changeRate($, rate, 1).catch(failed)} />}
+      <el.Button key="toggle" {...look} label={playing ? '⏸ pause' : '▶ listen'} onPress={() => void pressListen($, reply, rate).catch(failed)} />
     </el.Box>
   )
 }
 
-const pressListen = async ($: EngineInterface, reply: string, savedRate: number) => {
+const pressListen = async ($: EngineInterface, reply: string, rate: number) => {
   const key = speechKey(reply)
-  const view = await read($, listening)
-  if (player.key === key && view.playing) return pauseSpeech($)
-  if (player.key !== key || player.at >= player.lines.length) {
-    const say = await $.fs.stat(SAY).catch(() => null)
-    if (say?.kind !== 'file') return void $.ui.toast('▶ listen needs macOS speech (/usr/bin/say)')
-    haltPlayer()
-    Object.assign(player, { key, lines: speechText(reply).split('\n').filter(Boolean), at: 0 })
-  }
-  await playFromCurrentLine($, savedRate)
-}
-
-const playFromCurrentLine = async ($: EngineInterface, savedRate: number) => {
-  const run = ++player.run
-  await update($, listening, view => ({ ...view, key: player.key, playing: true }))
-  while (run === player.run && player.at < player.lines.length) {
-    const rate = (await read($, listening)).rate || savedRate
-    const stream = $.process.spawn({ argv: [SAY, '-r', String(rate), '-f', '-'], input: player.lines[player.at] ?? '' })
-    player.stream = stream
-    const spoke = await drain(stream).then(() => true, () => false)
-    if (run !== player.run) return
-    if (!spoke) return void finishSpeech($, '▶ listen failed to start speech')
-    player.at++
-  }
-  if (run === player.run) await finishSpeech($)
-}
-
-const pauseSpeech = async ($: EngineInterface) => {
+  const wasPlaying = player.stream !== null && player.key === key
   haltPlayer()
-  await update($, listening, view => ({ ...view, playing: false }))
+  if (wasPlaying) return void (await update($, listening, view => ({ ...view, key: '', playing: false })))
+  const say = await $.fs.stat(SAY).catch(() => null)
+  if (say?.kind !== 'file') return void $.ui.toast('▶ listen needs macOS speech (/usr/bin/say)')
+  await speakWhole($, key, speechText(reply), rate)
 }
 
-const finishSpeech = async ($: EngineInterface, problem?: string) => {
+const speakWhole = async ($: EngineInterface, key: string, text: string, rate: number) => {
+  const run = ++player.run
+  const stream = $.process.spawn({ argv: [SAY, '-r', String(rate), '-f', '-'], input: text })
+  Object.assign(player, { stream, key })
+  await update($, listening, view => ({ ...view, key, playing: true }))
+  const spoke = await drain(stream).then(() => true, () => false)
+  if (run !== player.run) return
   player.stream = null
-  player.at = player.lines.length
   await update($, listening, view => ({ ...view, key: '', playing: false }))
-  if (problem) $.ui.toast(problem)
+  if (!spoke) $.ui.toast('▶ listen failed to start speech')
 }
 
 const changeRate = async ($: EngineInterface, current: number, step: 1 | -1) => {
   const rate = stepRate(current, step)
   await update($, listening, view => ({ ...view, rate }))
   const saved = await $.config.set({ key: 'prismantis.listenRate', value: rate }).then(r => !r.deny, () => false)
-  $.ui.toast(`Speech speed ${rateLabel(rate)} from the next sentence${saved ? '' : ' (not saved for next session)'}`)
+  if (!saved) $.ui.toast(`Speech speed ${rateLabel(rate)} (not saved for next session)`)
 }
 
 const drain = async (stream: ReturnType<EngineInterface['process']['spawn']>) => {

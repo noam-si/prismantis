@@ -599,7 +599,7 @@
     "listenRate": {
       "type": "number",
       "title": "Listen speed",
-      "description": "Words per minute for ▶ listen. The − and + buttons shown while reading change it and save it here. 175 is normal speed.",
+      "description": "Words per minute for ▶ listen. The − and + buttons beside ▶ listen change it and save it here. 175 is normal speed.",
       "default": 175
     },
     "copyButtonStyle": {
