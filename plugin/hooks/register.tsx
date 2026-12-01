@@ -16,7 +16,7 @@ import type { SetupStep } from './help'
 import { ESSENTIAL_STEPS, HINT, ISSUE_HINT, KEY_POINT_HINT, NARROW_PANE, narrowHint, SETUP_DONE, SETUP_ESSENTIALS_DONE, SETUP_MORE, SETUP_PANE_KEYS, SETUP_PANE_OPENED, THEME_PREVIEW, findSetup, helpText, languageShowcase, rtlShowcaseText, setupParts, setupSteps, setupText, showcaseText } from './help'
 import { PRESET_NAMES } from './presets'
 import type { ListenView } from './speech'
-import { IDLE_LISTEN, rateLabel, speechKey, speechText, stepRate } from './speech'
+import { IDLE_LISTEN, rateLabel, resumeOffset, speechKey, speechText, stepRate, wordsSpoken } from './speech'
 import { desktopLook } from './desktop'
 import { textRows } from './layout'
 import type { Style } from './theme'
@@ -557,45 +557,69 @@ const replyButtons = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['
 }
 
 const SAY = '/usr/bin/say'
-const player = { stream: null as ReturnType<EngineInterface['process']['spawn']> | null, key: '', run: 0 }
+const player = { stream: null as ReturnType<EngineInterface['process']['spawn']> | null, key: '', text: '', from: 0, rate: 0, startedAt: 0, run: 0 }
 
 const listenButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, reply: string): RenderElement | null => {
   if (!style.listenButton) return null
   const look = style.copyButtonStyle === 'dim' && !drawsOwnFill(style) ? { plain: true as const, dimColor: true } : { variant: 'primary' as const }
   const view = style.listening ?? IDLE_LISTEN
   const rate = view.rate || style.listenRate
-  const playing = view.playing && view.key === speechKey(reply)
+  const mine = view.key === speechKey(reply)
+  const playing = mine && view.playing
+  const paused = mine && view.paused
   const failed = (e: unknown) => $.ui.toast(`▶ listen: ${e instanceof Error ? e.message : String(e)}`)
+  const press = (action: () => Promise<unknown>) => () => void action().catch(failed)
   return (
     <el.Box key="listen" columnGap={1}>
-      {playing ? null : <el.Button key="slower" {...look} label="−" onPress={() => void changeRate($, rate, -1).catch(failed)} />}
+      {playing ? null : <el.Button key="slower" {...look} label="−" onPress={press(() => changeRate($, rate, -1))} />}
       {playing ? null : <el.Text key="rate" dimColor>{rateLabel(rate)}</el.Text>}
-      {playing ? null : <el.Button key="faster" {...look} label="+" onPress={() => void changeRate($, rate, 1).catch(failed)} />}
-      <el.Button key="toggle" {...look} label={playing ? '⏸ pause' : '▶ listen'} onPress={() => void pressListen($, reply, rate).catch(failed)} />
+      {playing ? null : <el.Button key="faster" {...look} label="+" onPress={press(() => changeRate($, rate, 1))} />}
+      <el.Button key="toggle" {...look} label={playing ? '⏸ pause' : paused ? '▶ resume' : '▶ listen'} onPress={press(() => (playing ? pauseSpeech($) : playSpeech($, reply, rate)))} />
+      {playing || paused ? <el.Button key="stop" {...look} label="■ stop" onPress={press(() => stopSpeech($))} /> : null}
     </el.Box>
   )
 }
 
-const pressListen = async ($: EngineInterface, reply: string, rate: number) => {
+const playSpeech = async ($: EngineInterface, reply: string, rate: number) => {
   const key = speechKey(reply)
-  const wasPlaying = player.stream !== null && player.key === key
+  const resuming = player.key === key && player.from < player.text.length
   haltPlayer()
-  if (wasPlaying) return void (await update($, listening, view => ({ ...view, key: '', playing: false })))
-  const say = await $.fs.stat(SAY).catch(() => null)
-  if (say?.kind !== 'file') return void $.ui.toast('▶ listen needs macOS speech (/usr/bin/say)')
-  await speakWhole($, key, speechText(reply), rate)
+  if (!resuming) {
+    const say = await $.fs.stat(SAY).catch(() => null)
+    if (say?.kind !== 'file') return void $.ui.toast('▶ listen needs macOS speech (/usr/bin/say)')
+    Object.assign(player, { key, text: speechText(reply), from: 0 })
+  }
+  await speakRest($, rate)
 }
 
-const speakWhole = async ($: EngineInterface, key: string, text: string, rate: number) => {
+const speakRest = async ($: EngineInterface, rate: number) => {
   const run = ++player.run
-  const stream = $.process.spawn({ argv: [SAY, '-r', String(rate), '-f', '-'], input: text })
-  Object.assign(player, { stream, key })
-  await update($, listening, view => ({ ...view, key, playing: true }))
+  const stream = $.process.spawn({ argv: [SAY, '-r', String(rate), '-f', '-'], input: player.text.slice(player.from) })
+  Object.assign(player, { stream, rate, startedAt: await $.clock.now() })
+  await update($, listening, view => ({ ...view, key: player.key, playing: true, paused: false }))
   const spoke = await drain(stream).then(() => true, () => false)
   if (run !== player.run) return
-  player.stream = null
-  await update($, listening, view => ({ ...view, key: '', playing: false }))
+  await resetPlayer($)
   if (!spoke) $.ui.toast('▶ listen failed to start speech')
+}
+
+const pauseSpeech = async ($: EngineInterface) => {
+  const elapsed = (await $.clock.now()) - player.startedAt
+  haltPlayer()
+  player.from = resumeOffset(player.text, player.from, wordsSpoken(elapsed, player.rate))
+  const done = player.from >= player.text.length
+  if (done) return resetPlayer($)
+  await update($, listening, view => ({ ...view, key: player.key, playing: false, paused: true }))
+}
+
+const stopSpeech = async ($: EngineInterface) => {
+  haltPlayer()
+  await resetPlayer($)
+}
+
+const resetPlayer = async ($: EngineInterface) => {
+  Object.assign(player, { stream: null, key: '', text: '', from: 0 })
+  await update($, listening, view => ({ ...view, key: '', playing: false, paused: false }))
 }
 
 const changeRate = async ($: EngineInterface, current: number, step: 1 | -1) => {

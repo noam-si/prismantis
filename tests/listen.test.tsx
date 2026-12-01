@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { DEFAULT_RATE, rateLabel, speechText, stepRate } from '../hooks/speech'
+import { DEFAULT_RATE, rateLabel, resumeOffset, speechText, stepRate, wordsSpoken } from '../hooks/speech'
 import { recordToasts, startSession } from './clipboard-env'
 
 const reply = '## Plan\n\nUse **bold** and `code` with a [link](https://x.y).\n\n| Name | Value |\n|--|--:|\n| a | 1 |\n\n```ts\nconst hidden = 1\n```\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\n> [!WARNING]\n> Careful ─── here\n\n- [x] done item'
@@ -18,12 +18,14 @@ const macFile = { value: { kind: 'file' as const, size: 0, mtimeMs: 0, isLink: f
 
 const speechEnv = (on: On, hasSay: boolean) => {
   mock.env(on, {})
+  const clock = mock.clock(on)
   on('fs.stat', (_, e, next) => {
     const path = e.path.replace(/\\/g, '/')
     if (path.endsWith('/usr/bin/say')) return hasSay ? macFile : { deny: 'No macOS speech' }
     if (path.endsWith('/usr/bin/osascript')) return hasSay ? macFile : { deny: 'Not macOS' }
     return next(e)
   })
+  return clock
 }
 
 test('speechText reads a reply as plain sentences: no markup, code and diagrams named, not read', async () => {
@@ -95,24 +97,66 @@ test('listenButton shows − 1.0× + ▶ listen beside ⧉ copy reply and speaks
   expect(await labelsOf(ui)).toContain('▶ listen')
 })
 
-test('while reading only ⏸ pause shows, the speed controls hide; pause stops and brings them back', { options: { listenButton: true } }, async ($, on) => {
+test('while reading only ⏸ pause and ■ stop show; the speed controls hide', { options: { listenButton: true } }, async ($, on) => {
   speechEnv(on, true)
+  gatedSpeech(on)
+  await startSession($, on)
+  const ui = await $.ui.mount(mount)
+  expect(await labelsOf(ui)).not.toContain('■ stop')
+  await ui.press({ key: 'toggle' })
+  await settle()
+  const playing = (await labelsOf(ui)).filter(label => ['−', '+', '▶ listen', '▶ resume', '⏸ pause', '■ stop'].includes(String(label)))
+  expect(playing).toEqual(['⏸ pause', '■ stop'])
+  await ui.press({ key: 'stop' })
+  await settle()
+})
+
+test('⏸ pause keeps the place: ▶ resume speaks on from the sentence it stopped in', { options: { listenButton: true } }, async ($, on) => {
+  const clock = speechEnv(on, true)
   const speech = gatedSpeech(on)
   await startSession($, on)
   const ui = await $.ui.mount(mount)
   await ui.press({ key: 'toggle' })
   await settle()
-  const playing = await labelsOf(ui)
-  expect(playing).toContain('⏸ pause')
-  expect(playing).not.toContain('−')
-  expect(playing).not.toContain('+')
-  expect(playing).not.toContain('▶ listen')
+  await clock.advance(3000)
   await ui.press({ key: 'toggle' })
   await settle()
-  const stopped = await labelsOf(ui)
-  expect(stopped).toContain('▶ listen')
-  expect(stopped).toContain('+')
-  expect(speech.spoken).toHaveLength(1)
+  const paused = (await labelsOf(ui)).filter(label => ['−', '+', '▶ listen', '▶ resume', '⏸ pause', '■ stop'].includes(String(label)))
+  expect(paused).toEqual(['−', '+', '▶ resume', '■ stop'])
+  await ui.press({ key: 'toggle' })
+  await settle()
+  const text = speechText(reply)
+  expect(speech.spoken.map(call => call.input)).toEqual([text, text.slice(text.indexOf('Name, Value.'))])
+  await ui.press({ key: 'stop' })
+  await settle()
+})
+
+test('■ stop forgets the place: the next ▶ listen starts from the top', { options: { listenButton: true } }, async ($, on) => {
+  const clock = speechEnv(on, true)
+  const speech = gatedSpeech(on)
+  await startSession($, on)
+  const ui = await $.ui.mount(mount)
+  await ui.press({ key: 'toggle' })
+  await settle()
+  await clock.advance(3000)
+  await ui.press({ key: 'stop' })
+  await settle()
+  const stopped = (await labelsOf(ui)).filter(label => ['−', '+', '▶ listen', '▶ resume', '⏸ pause', '■ stop'].includes(String(label)))
+  expect(stopped).toEqual(['−', '+', '▶ listen'])
+  await ui.press({ key: 'toggle' })
+  await settle()
+  expect(speech.spoken.map(call => call.input)).toEqual([speechText(reply), speechText(reply)])
+  await ui.press({ key: 'stop' })
+  await settle()
+})
+
+test('resumeOffset backs up to the start of the sentence being read', async () => {
+  const text = 'One two three. Four five six.\nSeven eight.'
+  expect(text.slice(resumeOffset(text, 0, 1))).toBe(text)
+  expect(text.slice(resumeOffset(text, 0, 4))).toBe('Four five six.\nSeven eight.')
+  expect(text.slice(resumeOffset(text, 0, 7))).toBe('Seven eight.')
+  expect(resumeOffset(text, 0, 9)).toBe(text.length)
+  expect(wordsSpoken(3000, 175)).toBe(8)
 })
 
 test('+ before playing sets the speed of the next reading and saves it as listenRate', { options: { listenButton: true } }, async ($, on) => {

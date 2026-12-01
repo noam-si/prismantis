@@ -50,12 +50,12 @@ const inline = (text: string): string =>
 
 const sentence = (text: string): string => (!text || /[.!?:]$/.test(text) ? text : `${text}.`)
 
-export type ListenView = { key: string; playing: boolean; rate: number }
+export type ListenView = { key: string; playing: boolean; paused: boolean; rate: number }
 
 export const DEFAULT_RATE = 175
 export const MIN_SPEED = 0.5
 export const MAX_SPEED = 2.5
-export const IDLE_LISTEN: ListenView = { key: '', playing: false, rate: 0 }
+export const IDLE_LISTEN: ListenView = { key: '', playing: false, paused: false, rate: 0 }
 
 const speedOf = (rate: number): number => Math.round((rate / DEFAULT_RATE) * 10) / 10
 
@@ -73,4 +73,22 @@ export const speechKey = (reply: string): string => {
   let hash = 5381
   for (let i = 0; i < reply.length; i++) hash = ((hash << 5) + hash + reply.charCodeAt(i)) | 0
   return `${reply.length}:${(hash >>> 0).toString(36)}`
+}
+
+export const wordsSpoken = (elapsedMs: number, rate: number): number => Math.max(0, Math.floor((elapsedMs / 60000) * rate))
+
+export const resumeOffset = (text: string, from: number, words: number): number => {
+  const rest = text.slice(from)
+  const word = /\S+/g
+  let reached = rest.length
+  for (let seen = 0, m = word.exec(rest); m; m = word.exec(rest), seen++) {
+    if (seen === words) {
+      reached = m.index
+      break
+    }
+  }
+  if (reached >= rest.length) return text.length
+  const before = rest.slice(0, reached)
+  const sentenceStart = Math.max(before.lastIndexOf('\n'), ...['. ', '! ', '? ', ': '].map(end => before.lastIndexOf(end) + 1))
+  return from + (sentenceStart <= 0 ? 0 : sentenceStart + 1)
 }
