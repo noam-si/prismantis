@@ -26,15 +26,6 @@ const speechEnv = (on: On, hasSay: boolean) => {
   })
 }
 
-const recordSpeech = (on: On) => {
-  const spoken: { argv: readonly string[]; input: string }[] = []
-  on('process.spawn', async function* (_, e) {
-    spoken.push({ argv: e.argv, input: e.input ?? '' })
-    return { value: { code: 0, signal: null } }
-  })
-  return spoken
-}
-
 test('speechText reads a reply as plain sentences: no markup, code and diagrams named, not read', async () => {
   expect(speechText(reply)).toBe([
     'Plan.',
@@ -62,29 +53,143 @@ test('the listen button is off by default', async ($, on) => {
   expect(labels).not.toContain('▶ listen')
 })
 
-test('listenButton puts ▶ listen beside ⧉ copy reply and speaks the reply as plain text with say', { options: { listenButton: true } }, async ($, on) => {
+const gatedSpeech = (on: On) => {
+  const spoken: { argv: readonly string[]; input: string }[] = []
+  const waiting: (() => void)[] = []
+  on('process.spawn', async function* (_, e) {
+    spoken.push({ argv: e.argv, input: e.input ?? '' })
+    await new Promise<void>(resolve => waiting.push(resolve))
+    return { value: { code: 0, signal: null } }
+  })
+  return { spoken, finishLine: async () => { waiting.shift()?.(); await settle() } }
+}
+
+const settle = async () => {
+  for (let i = 0; i < 200; i++) await Promise.resolve()
+}
+
+const labelsOf = async (ui: { findAll: (q: { type: string }) => Promise<{ props: { label?: unknown } }[]> }) =>
+  (await ui.findAll({ type: 'Button' })).map(button => button.props.label)
+
+const recordConfig = (on: On) => {
+  const saved: { key: string; value: unknown }[] = []
+  on('config.set', (_, e) => {
+    saved.push({ key: e.key, value: e.value })
+    return { value: e.value }
+  })
+  return saved
+}
+
+const spokenLines = speechText(reply).split('\n')
+
+test('listenButton puts ▶ listen beside ⧉ copy reply and speaks the reply line by line with say at normal speed', { options: { listenButton: true } }, async ($, on) => {
   speechEnv(on, true)
-  const spoken = recordSpeech(on)
+  const speech = gatedSpeech(on)
   const toasts = recordToasts(on)
   await startSession($, on)
   const ui = await $.ui.mount(mount)
-  const labels = (await ui.findAll({ type: 'Button' })).map(button => button.props.label)
-  expect(labels).toContain('▶ listen')
-  expect(labels).toContain('⧉ copy reply')
+  expect(await labelsOf(ui)).toContain('▶ listen')
+  expect(await labelsOf(ui)).toContain('⧉ copy reply')
   await ui.press({ key: 'listen' })
-  expect(spoken).toHaveLength(1)
-  expect(spoken[0]!.argv).toEqual(['/usr/bin/say', '-f', '-'])
-  expect(spoken[0]!.input).toBe(speechText(reply))
-  expect(toasts).toContain('Reading aloud. Press ▶ listen again to stop.')
+  await settle()
+  for (const _line of spokenLines) await speech.finishLine()
+  expect(speech.spoken.map(call => call.argv)).toEqual(spokenLines.map(() => ['/usr/bin/say', '-r', '175', '-f', '-']))
+  expect(speech.spoken.map(call => call.input)).toEqual(spokenLines)
+  expect(await labelsOf(ui)).toContain('▶ listen')
+  expect(toasts).toEqual([])
+})
+
+test('while reading, ▶ listen turns into ⏸ pause with − and + speed buttons, which go away on pause', { options: { listenButton: true } }, async ($, on) => {
+  speechEnv(on, true)
+  gatedSpeech(on)
+  await startSession($, on)
+  const ui = await $.ui.mount(mount)
+  expect(await labelsOf(ui)).not.toContain('+')
+  await ui.press({ key: 'listen' })
+  await settle()
+  const playing = await labelsOf(ui)
+  expect(playing).toContain('⏸ pause')
+  expect(playing).toContain('−')
+  expect(playing).toContain('+')
+  expect(playing).not.toContain('▶ listen')
+  await ui.press({ key: 'listen' })
+  await settle()
+  const paused = await labelsOf(ui)
+  expect(paused).toContain('▶ listen')
+  expect(paused).not.toContain('⏸ pause')
+  expect(paused).not.toContain('+')
+})
+
+test('pause then ▶ listen resumes from the line it stopped on, not from the start', { options: { listenButton: true } }, async ($, on) => {
+  speechEnv(on, true)
+  const speech = gatedSpeech(on)
+  await startSession($, on)
+  const ui = await $.ui.mount(mount)
+  await ui.press({ key: 'listen' })
+  await settle()
+  await speech.finishLine()
+  await ui.press({ key: 'listen' })
+  await settle()
+  await ui.press({ key: 'listen' })
+  await settle()
+  expect(speech.spoken.map(call => call.input)).toEqual([spokenLines[0], spokenLines[1], spokenLines[1]])
+  await ui.press({ key: 'listen' })
+  await settle()
+})
+
+test('+ speeds up from the next line and saves the speed as listenRate for the next reading', { options: { listenButton: true } }, async ($, on) => {
+  speechEnv(on, true)
+  const speech = gatedSpeech(on)
+  const saved = recordConfig(on)
+  await startSession($, on)
+  const ui = await $.ui.mount(mount)
+  await ui.press({ key: 'listen' })
+  await settle()
+  await ui.press({ key: 'faster' })
+  await settle()
+  await speech.finishLine()
+  expect(speech.spoken.map(call => call.argv[2])).toEqual(['175', '210'])
+  expect(saved).toEqual([{ key: 'prismantis.listenRate', value: 210 }])
+  await ui.press({ key: 'listen' })
+  await settle()
+})
+
+test('− slows down from the next line', { options: { listenButton: true } }, async ($, on) => {
+  speechEnv(on, true)
+  const speech = gatedSpeech(on)
+  recordConfig(on)
+  await startSession($, on)
+  const ui = await $.ui.mount(mount)
+  await ui.press({ key: 'listen' })
+  await settle()
+  await ui.press({ key: 'slower' })
+  await settle()
+  await speech.finishLine()
+  expect(speech.spoken.map(call => call.argv[2])).toEqual(['175', '145'])
+  await ui.press({ key: 'listen' })
+  await settle()
+})
+
+test('a saved listenRate is the speed the next reading starts at', { options: { listenButton: true, listenRate: 250 } }, async ($, on) => {
+  speechEnv(on, true)
+  const speech = gatedSpeech(on)
+  await startSession($, on)
+  const ui = await $.ui.mount(mount)
+  await ui.press({ key: 'listen' })
+  await settle()
+  expect(speech.spoken[0]!.argv).toEqual(['/usr/bin/say', '-r', '250', '-f', '-'])
+  await ui.press({ key: 'listen' })
+  await settle()
 })
 
 test('listen without macOS speech says so and runs nothing', { options: { listenButton: true } }, async ($, on) => {
   speechEnv(on, false)
-  const spoken = recordSpeech(on)
+  const speech = gatedSpeech(on)
   const toasts = recordToasts(on)
   await startSession($, on)
   const ui = await $.ui.mount(mount)
   await ui.press({ key: 'listen' })
-  expect(spoken).toHaveLength(0)
+  await settle()
+  expect(speech.spoken).toHaveLength(0)
   expect(toasts).toContain('▶ listen needs macOS speech (/usr/bin/say)')
 })

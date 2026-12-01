@@ -70,6 +70,7 @@ Options sit under `options`, keyed by the plugin's install name. Project setting
 | `sectionCopyButtons` | `true`, `false` | `false` |
 | `promptCopyButtons` | `true`, `false` | `false` |
 | `listenButton` | `true`, `false` | `false` |
+| `listenRate` | words per minute, 120 to 400 | `175` |
 | `diagramHints` | `true`, `false` | `true` |
 | `diagramHintsWhen` | `every` (each prompt), `once` (static hints first and after compaction or `/clear`, pane and LaTeX hints when they change) | `every` |
 | `issueHint` | `true`, `false` | `true` |

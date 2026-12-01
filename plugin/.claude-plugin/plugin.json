@@ -596,6 +596,12 @@
       "description": "Put a ▶ listen button beside ⧉ copy reply that reads the reply aloud with macOS speech (/usr/bin/say). Press it again to stop. macOS only.",
       "default": false
     },
+    "listenRate": {
+      "type": "number",
+      "title": "Listen speed",
+      "description": "Words per minute for ▶ listen. The − and + buttons shown while reading change it and save it here. 175 is normal speed.",
+      "default": 175
+    },
     "copyButtonStyle": {
       "type": "string",
       "title": "Copy button style",

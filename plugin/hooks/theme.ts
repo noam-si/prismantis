@@ -1,3 +1,4 @@
+import { listenRate } from './speech'
 import type { BenchTable } from './bench-table'
 import type { PluginOptions, RenderSurface } from 'claude-code'
 
@@ -85,6 +86,8 @@ export type Style = {
   sectionCopyButtons: boolean
   promptCopyButtons: boolean
   listenButton: boolean
+  listenRate: number
+  listening?: import('./speech').ListenView
   htmlCopy: ClipboardBackend | null
   images: boolean
   nativeCode?: boolean
@@ -193,6 +196,7 @@ export const resolveStyle = (options: PluginOptions): Style => {
     sectionCopyButtons: options.sectionCopyButtons === true,
     promptCopyButtons: options.promptCopyButtons === true,
     listenButton: options.listenButton === true,
+    listenRate: listenRate(options.listenRate),
     htmlCopy: null,
     images: false,
     httpLinks: false,

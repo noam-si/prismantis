@@ -15,7 +15,8 @@ import { MARK, SCRIPT_SHOW, SCRIPT_TOOL, bashEdits, chipLabel, drawScript, dropR
 import type { SetupStep } from './help'
 import { ESSENTIAL_STEPS, HINT, ISSUE_HINT, KEY_POINT_HINT, NARROW_PANE, narrowHint, SETUP_DONE, SETUP_ESSENTIALS_DONE, SETUP_MORE, SETUP_PANE_KEYS, SETUP_PANE_OPENED, THEME_PREVIEW, findSetup, helpText, languageShowcase, rtlShowcaseText, setupParts, setupSteps, setupText, showcaseText } from './help'
 import { PRESET_NAMES } from './presets'
-import { speechText } from './speech'
+import type { ListenView } from './speech'
+import { IDLE_LISTEN, rateLabel, speechKey, speechText, stepRate } from './speech'
 import { desktopLook } from './desktop'
 import { textRows } from './layout'
 import type { Style } from './theme'
@@ -72,6 +73,7 @@ const columnsOf = (viewport: { columns?: number } | undefined, style: Pick<Style
 const formulas = atom({ plugin: 'prismantis', key: 'formulas' } as const, {})
 const latexDir = atom({ plugin: 'prismantis', key: 'dir' } as const, '')
 const unfolded = atom({ plugin: 'prismantis', key: 'unfolded' } as const, [] as string[])
+const listening = atom({ plugin: 'prismantis', key: 'listening' } as const, IDLE_LISTEN as ListenView)
 const sent = atom({ plugin: 'prismantis', key: 'sent' } as const, [])
 const turnEnds = atom({ plugin: 'prismantis', key: 'turnEnds' } as const, [])
 const setupAt = atom({ plugin: 'prismantis', key: 'setupAt' } as const, 0)
@@ -555,35 +557,82 @@ const replyButtons = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['
 }
 
 const SAY = '/usr/bin/say'
-const speech: { stream: ReturnType<EngineInterface['process']['spawn']> | null; reply: string } = { stream: null, reply: '' }
+const player = { stream: null as ReturnType<EngineInterface['process']['spawn']> | null, key: '', lines: [] as string[], at: 0, run: 0 }
 
 const listenButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, reply: string): RenderElement | null => {
   if (!style.listenButton) return null
   const look = style.copyButtonStyle === 'dim' && !drawsOwnFill(style) ? { plain: true as const, dimColor: true } : { variant: 'primary' as const }
-  return <el.Button key="listen" {...look} label="▶ listen" onPress={() => void toggleSpeech($, reply)} />
+  const view = style.listening ?? IDLE_LISTEN
+  const rate = view.rate || style.listenRate
+  const playing = view.playing && view.key === speechKey(reply)
+  const main = <el.Button key="listen" {...look} label={playing ? '⏸ pause' : '▶ listen'} onPress={() => void pressListen($, reply, style.listenRate).catch(() => undefined)} />
+  if (!playing) return main
+  return (
+    <el.Box key="listen" columnGap={1}>
+      {main}
+      <el.Button key="slower" {...look} label="−" onPress={() => void changeRate($, rate, -1).catch(() => undefined)} />
+      <el.Text key="rate" dimColor>{rateLabel(rate)}</el.Text>
+      <el.Button key="faster" {...look} label="+" onPress={() => void changeRate($, rate, 1).catch(() => undefined)} />
+    </el.Box>
+  )
 }
 
-const toggleSpeech = async ($: EngineInterface, reply: string) => {
-  const wasSame = speech.stream !== null && speech.reply === reply
-  if (speech.stream) await stopSpeech()
-  if (wasSame) return void $.ui.toast('Stopped reading')
-  const say = await $.fs.stat(SAY).catch(() => null)
-  if (say?.kind !== 'file') return void $.ui.toast('▶ listen needs macOS speech (/usr/bin/say)')
-  const stream = $.process.spawn({ argv: [SAY, '-f', '-'], input: speechText(reply) })
-  Object.assign(speech, { stream, reply })
-  $.ui.toast('Reading aloud. Press ▶ listen again to stop.')
-  await drain(stream).catch(() => $.ui.toast('▶ listen failed to start speech'))
-  if (speech.stream === stream) speech.stream = null
+const pressListen = async ($: EngineInterface, reply: string, savedRate: number) => {
+  const key = speechKey(reply)
+  const view = await read($, listening)
+  if (player.key === key && view.playing) return pauseSpeech($)
+  if (player.key !== key || player.at >= player.lines.length) {
+    const say = await $.fs.stat(SAY).catch(() => null)
+    if (say?.kind !== 'file') return void $.ui.toast('▶ listen needs macOS speech (/usr/bin/say)')
+    haltPlayer()
+    Object.assign(player, { key, lines: speechText(reply).split('\n').filter(Boolean), at: 0 })
+  }
+  await playFromCurrentLine($, savedRate)
+}
+
+const playFromCurrentLine = async ($: EngineInterface, savedRate: number) => {
+  const run = ++player.run
+  await update($, listening, view => ({ ...view, key: player.key, playing: true }))
+  while (run === player.run && player.at < player.lines.length) {
+    const rate = (await read($, listening)).rate || savedRate
+    const stream = $.process.spawn({ argv: [SAY, '-r', String(rate), '-f', '-'], input: player.lines[player.at] ?? '' })
+    player.stream = stream
+    const spoke = await drain(stream).then(() => true, () => false)
+    if (run !== player.run) return
+    if (!spoke) return void finishSpeech($, '▶ listen failed to start speech')
+    player.at++
+  }
+  if (run === player.run) await finishSpeech($)
+}
+
+const pauseSpeech = async ($: EngineInterface) => {
+  haltPlayer()
+  await update($, listening, view => ({ ...view, playing: false }))
+}
+
+const finishSpeech = async ($: EngineInterface, problem?: string) => {
+  player.stream = null
+  player.at = player.lines.length
+  await update($, listening, view => ({ ...view, key: '', playing: false }))
+  if (problem) $.ui.toast(problem)
+}
+
+const changeRate = async ($: EngineInterface, current: number, step: 1 | -1) => {
+  const rate = stepRate(current, step)
+  await update($, listening, view => ({ ...view, rate }))
+  const saved = await $.config.set({ key: 'prismantis.listenRate', value: rate }).then(r => !r.deny, () => false)
+  $.ui.toast(`Speech speed ${rateLabel(rate)} from the next sentence${saved ? '' : ' (not saved for next session)'}`)
 }
 
 const drain = async (stream: ReturnType<EngineInterface['process']['spawn']>) => {
   for await (const _piece of stream) void _piece
 }
 
-const stopSpeech = async () => {
-  const playing = speech.stream
-  speech.stream = null
-  await playing?.return?.(undefined as never).catch(() => undefined)
+const haltPlayer = () => {
+  player.run++
+  const playing = player.stream
+  player.stream = null
+  void playing?.return?.(undefined as never).catch(() => undefined)
 }
 
 const SCRIPT_SAMPLE: Script = { id: 'setup', code: "const files = await $`git ls-files src`.lines()\nconst tests = files.filter(f => f.endsWith('.test.ts'))\nreturn { files: files.length, tests: tests.length }", status: 'done' }
@@ -1275,7 +1324,8 @@ export const register: Register = (on, options) => {
     const corner = reply !== undefined && markerRoom(surfaceStyle) > 0
     const columns = columnsOf(e.viewport, surfaceStyle)
     const framed = replyStyleFor(surfaceStyle, e.props.text)
-    const drawn = drawMarkdown($, el, narration ? { ...framed, narration } : framed, blocks, columns - replyRoom(framed), math, pictures, reply, open, { id: e.requestId, press: reach.marks })
+    const listened = { ...framed, listening: await read($, listening) }
+    const drawn = drawMarkdown($, el, narration ? { ...listened, narration } : listened, blocks, columns - replyRoom(framed), math, pictures, reply, open, { id: e.requestId, press: reach.marks })
     return renderReply(el, framed, drawn, e.props.isFirstOfReply === true, columns, corner)
   })
 
