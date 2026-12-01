@@ -15,6 +15,7 @@ import { MARK, SCRIPT_SHOW, SCRIPT_TOOL, bashEdits, chipLabel, drawScript, dropR
 import type { SetupStep } from './help'
 import { ESSENTIAL_STEPS, HINT, ISSUE_HINT, KEY_POINT_HINT, NARROW_PANE, narrowHint, SETUP_DONE, SETUP_ESSENTIALS_DONE, SETUP_MORE, SETUP_PANE_KEYS, SETUP_PANE_OPENED, THEME_PREVIEW, findSetup, helpText, languageShowcase, rtlShowcaseText, setupParts, setupSteps, setupText, showcaseText } from './help'
 import { PRESET_NAMES } from './presets'
+import { speechText } from './speech'
 import { desktopLook } from './desktop'
 import { textRows } from './layout'
 import type { Style } from './theme'
@@ -541,9 +542,48 @@ const drawMarkdown = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['
   }
   const tip = notes?.press ? noteTip(blocks, text => void $.ui.toast(text)) : undefined
   const elements = renderBlocks(el, notes ? { ...style, noteKey: instanceKey(notes.id) } : style, blocks, columns, drawMath(el, style, blocks, drawn), copy, folder($, el, open, false, style.folds === 'open'), tip)
-  const button = reply === undefined ? null : copy(reply, 'reply', '⧉ copy reply')
-  if (!button) return elements
-  return [...elements, style.copyButtonStyle === 'hover' ? replyMarker(el, button, notes?.id) : <el.Box key="reply" alignSelf="flex-end">{button}</el.Box>]
+  const buttons = reply === undefined ? null : replyButtons($, el, style, copy(reply, 'reply', '⧉ copy reply'), reply, notes?.id)
+  return buttons ? [...elements, buttons] : elements
+}
+
+const replyButtons = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, copy: RenderElement | null, reply: string, id?: string): RenderElement | null => {
+  const listen = listenButton($, el, style, reply)
+  const hover = style.copyButtonStyle === 'hover'
+  const copyPlaced = copy && hover ? replyMarker(el, copy, id) : copy
+  if (!listen) return copyPlaced && hover ? copyPlaced : copy && <el.Box key="reply" alignSelf="flex-end">{copy}</el.Box>
+  return <el.Box key="reply" alignSelf="flex-end" columnGap={1}>{listen}{copyPlaced}</el.Box>
+}
+
+const SAY = '/usr/bin/say'
+const speech: { stream: ReturnType<EngineInterface['process']['spawn']> | null; reply: string } = { stream: null, reply: '' }
+
+const listenButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, reply: string): RenderElement | null => {
+  if (!style.listenButton) return null
+  const look = style.copyButtonStyle === 'dim' && !drawsOwnFill(style) ? { plain: true as const, dimColor: true } : { variant: 'primary' as const }
+  return <el.Button key="listen" {...look} label="▶ listen" onPress={() => void toggleSpeech($, reply)} />
+}
+
+const toggleSpeech = async ($: EngineInterface, reply: string) => {
+  const wasSame = speech.stream !== null && speech.reply === reply
+  if (speech.stream) await stopSpeech()
+  if (wasSame) return void $.ui.toast('Stopped reading')
+  const say = await $.fs.stat(SAY).catch(() => null)
+  if (say?.kind !== 'file') return void $.ui.toast('▶ listen needs macOS speech (/usr/bin/say)')
+  const stream = $.process.spawn({ argv: [SAY, '-f', '-'], input: speechText(reply) })
+  Object.assign(speech, { stream, reply })
+  $.ui.toast('Reading aloud. Press ▶ listen again to stop.')
+  await drain(stream).catch(() => $.ui.toast('▶ listen failed to start speech'))
+  if (speech.stream === stream) speech.stream = null
+}
+
+const drain = async (stream: ReturnType<EngineInterface['process']['spawn']>) => {
+  for await (const _piece of stream) void _piece
+}
+
+const stopSpeech = async () => {
+  const playing = speech.stream
+  speech.stream = null
+  await playing?.return?.(undefined as never).catch(() => undefined)
 }
 
 const SCRIPT_SAMPLE: Script = { id: 'setup', code: "const files = await $`git ls-files src`.lines()\nconst tests = files.filter(f => f.endsWith('.test.ts'))\nreturn { files: files.length, tests: tests.length }", status: 'done' }

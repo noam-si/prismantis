@@ -590,6 +590,12 @@
       "description": "Put a copy button on code blocks, tables, diagrams, lists and quotes. Reach them with ctrl+x tab then Enter, or click where the terminal passes clicks through.",
       "default": true
     },
+    "listenButton": {
+      "type": "boolean",
+      "title": "Listen button",
+      "description": "Put a ▶ listen button beside ⧉ copy reply that reads the reply aloud with macOS speech (/usr/bin/say). Press it again to stop. macOS only.",
+      "default": false
+    },
     "copyButtonStyle": {
       "type": "string",
       "title": "Copy button style",

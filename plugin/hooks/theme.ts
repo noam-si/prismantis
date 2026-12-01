@@ -84,6 +84,7 @@ export type Style = {
   textCopyButtons: boolean
   sectionCopyButtons: boolean
   promptCopyButtons: boolean
+  listenButton: boolean
   htmlCopy: ClipboardBackend | null
   images: boolean
   nativeCode?: boolean
@@ -191,6 +192,7 @@ export const resolveStyle = (options: PluginOptions): Style => {
     textCopyButtons: options.textCopyButtons !== false,
     sectionCopyButtons: options.sectionCopyButtons === true,
     promptCopyButtons: options.promptCopyButtons === true,
+    listenButton: options.listenButton === true,
     htmlCopy: null,
     images: false,
     httpLinks: false,

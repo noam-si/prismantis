@@ -69,6 +69,7 @@ Options sit under `options`, keyed by the plugin's install name. Project setting
 | `textCopyButtons` | `true`, `false` | `true` |
 | `sectionCopyButtons` | `true`, `false` | `false` |
 | `promptCopyButtons` | `true`, `false` | `false` |
+| `listenButton` | `true`, `false` | `false` |
 | `diagramHints` | `true`, `false` | `true` |
 | `diagramHintsWhen` | `every` (each prompt), `once` (static hints first and after compaction or `/clear`, pane and LaTeX hints when they change) | `every` |
 | `issueHint` | `true`, `false` | `true` |
