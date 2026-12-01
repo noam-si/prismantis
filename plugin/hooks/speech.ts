@@ -50,12 +50,12 @@ const inline = (text: string): string =>
 
 const sentence = (text: string): string => (!text || /[.!?:]$/.test(text) ? text : `${text}.`)
 
-export type ListenView = { key: string; playing: boolean; paused: boolean; rate: number }
+export type ListenView = { key: string; playing: boolean; paused: boolean; from: number; rate: number }
 
 export const DEFAULT_RATE = 175
 export const MIN_SPEED = 0.5
 export const MAX_SPEED = 2.5
-export const IDLE_LISTEN: ListenView = { key: '', playing: false, paused: false, rate: 0 }
+export const IDLE_LISTEN: ListenView = { key: '', playing: false, paused: false, from: 0, rate: 0 }
 
 const speedOf = (rate: number): number => Math.round((rate / DEFAULT_RATE) * 10) / 10
 

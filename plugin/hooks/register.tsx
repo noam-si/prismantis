@@ -582,13 +582,11 @@ const listenButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['
 
 const playSpeech = async ($: EngineInterface, reply: string, rate: number) => {
   const key = speechKey(reply)
-  const resuming = player.key === key && player.from < player.text.length
+  const view = await read($, listening)
   haltPlayer()
-  if (!resuming) {
-    const say = await $.fs.stat(SAY).catch(() => null)
-    if (say?.kind !== 'file') return void $.ui.toast('▶ listen needs macOS speech (/usr/bin/say)')
-    Object.assign(player, { key, text: speechText(reply), from: 0 })
-  }
+  const say = await $.fs.stat(SAY).catch(() => null)
+  if (say?.kind !== 'file') return void $.ui.toast('▶ listen needs macOS speech (/usr/bin/say)')
+  Object.assign(player, { key, text: speechText(reply), from: view.key === key && view.paused ? view.from : 0 })
   await speakRest($, rate)
 }
 
@@ -596,7 +594,7 @@ const speakRest = async ($: EngineInterface, rate: number) => {
   const run = ++player.run
   const stream = $.process.spawn({ argv: [SAY, '-r', String(rate), '-f', '-'], input: player.text.slice(player.from) })
   Object.assign(player, { stream, rate, startedAt: await $.clock.now() })
-  await update($, listening, view => ({ ...view, key: player.key, playing: true, paused: false }))
+  await update($, listening, view => ({ ...view, key: player.key, playing: true, paused: false, from: player.from }))
   const spoke = await drain(stream).then(() => true, () => false)
   if (run !== player.run) return
   await resetPlayer($)
@@ -609,7 +607,7 @@ const pauseSpeech = async ($: EngineInterface) => {
   player.from = resumeOffset(player.text, player.from, wordsSpoken(elapsed, player.rate))
   const done = player.from >= player.text.length
   if (done) return resetPlayer($)
-  await update($, listening, view => ({ ...view, key: player.key, playing: false, paused: true }))
+  await update($, listening, view => ({ ...view, key: player.key, playing: false, paused: true, from: player.from }))
 }
 
 const stopSpeech = async ($: EngineInterface) => {
@@ -619,7 +617,7 @@ const stopSpeech = async ($: EngineInterface) => {
 
 const resetPlayer = async ($: EngineInterface) => {
   Object.assign(player, { stream: null, key: '', text: '', from: 0 })
-  await update($, listening, view => ({ ...view, key: '', playing: false, paused: false }))
+  await update($, listening, view => ({ ...view, key: '', playing: false, paused: false, from: 0 }))
 }
 
 const changeRate = async ($: EngineInterface, current: number, step: 1 | -1) => {

@@ -131,6 +131,34 @@ test('⏸ pause keeps the place: ▶ resume speaks on from the sentence it stopp
   await settle()
 })
 
+/**
+ * Bug: changing the speed while paused made ▶ resume start over.
+ * Found in: live use of b3919db..87b9452; saving listenRate reloads the mod, which dropped the in-memory place.
+ * Expected: pause, press +, resume speaks on from the paused sentence at the new speed.
+ * Actual: resume spoke the whole reply from the top.
+ * The test kit does not reload the module, so this guards the scenario; the fix keeps the place in $.state.
+ */
+test('changing the speed while paused keeps the place: ▶ resume speaks on at the new speed', { options: { listenButton: true } }, async ($, on) => {
+  const clock = speechEnv(on, true)
+  const speech = gatedSpeech(on)
+  recordConfig(on)
+  await startSession($, on)
+  const ui = await $.ui.mount(mount)
+  await ui.press({ key: 'toggle' })
+  await settle()
+  await clock.advance(3000)
+  await ui.press({ key: 'toggle' })
+  await settle()
+  await ui.press({ key: 'faster' })
+  await settle()
+  await ui.press({ key: 'toggle' })
+  await settle()
+  const text = speechText(reply)
+  expect(speech.spoken.map(call => [call.argv[2], call.input])).toEqual([['175', text], ['193', text.slice(text.indexOf('Name, Value.'))]])
+  await ui.press({ key: 'stop' })
+  await settle()
+})
+
 test('■ stop forgets the place: the next ▶ listen starts from the top', { options: { listenButton: true } }, async ($, on) => {
   const clock = speechEnv(on, true)
   const speech = gatedSpeech(on)
