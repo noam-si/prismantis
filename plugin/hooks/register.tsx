@@ -565,14 +565,13 @@ const listenButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['
   const view = style.listening ?? IDLE_LISTEN
   const rate = view.rate || style.listenRate
   const playing = view.playing && view.key === speechKey(reply)
-  const main = <el.Button key="listen" {...look} label={playing ? '⏸ pause' : '▶ listen'} onPress={() => void pressListen($, reply, style.listenRate).catch(() => undefined)} />
-  if (!playing) return main
+  const failed = (e: unknown) => $.ui.toast(`▶ listen: ${e instanceof Error ? e.message : String(e)}`)
   return (
     <el.Box key="listen" columnGap={1}>
-      {main}
-      <el.Button key="slower" {...look} label="−" onPress={() => void changeRate($, rate, -1).catch(() => undefined)} />
-      <el.Text key="rate" dimColor>{rateLabel(rate)}</el.Text>
-      <el.Button key="faster" {...look} label="+" onPress={() => void changeRate($, rate, 1).catch(() => undefined)} />
+      {playing ? <el.Button key="slower" {...look} label="−" onPress={() => void changeRate($, rate, -1).catch(failed)} /> : null}
+      {playing ? <el.Text key="rate" dimColor>{rateLabel(rate)}</el.Text> : null}
+      {playing ? <el.Button key="faster" {...look} label="+" onPress={() => void changeRate($, rate, 1).catch(failed)} /> : null}
+      <el.Button key="toggle" {...look} label={playing ? '⏸ pause' : '▶ listen'} onPress={() => void pressListen($, reply, style.listenRate).catch(failed)} />
     </el.Box>
   )
 }

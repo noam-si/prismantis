@@ -52,19 +52,22 @@ const sentence = (text: string): string => (!text || /[.!?:]$/.test(text) ? text
 
 export type ListenView = { key: string; playing: boolean; rate: number }
 
-export const SPEECH_RATES = [120, 145, 175, 210, 250, 300, 360] as const
 export const DEFAULT_RATE = 175
+export const MIN_SPEED = 0.5
+export const MAX_SPEED = 2.5
 export const IDLE_LISTEN: ListenView = { key: '', playing: false, rate: 0 }
 
-export const listenRate = (saved: unknown): number => (typeof saved === 'number' && saved >= SPEECH_RATES[0] && saved <= 400 ? Math.round(saved) : DEFAULT_RATE)
+const speedOf = (rate: number): number => Math.round((rate / DEFAULT_RATE) * 10) / 10
+
+export const listenRate = (saved: unknown): number =>
+  typeof saved === 'number' && speedOf(saved) >= MIN_SPEED && speedOf(saved) <= MAX_SPEED ? Math.round(saved) : DEFAULT_RATE
 
 export const stepRate = (rate: number, step: 1 | -1): number => {
-  const at = SPEECH_RATES.findIndex(r => r >= rate)
-  const from = at === -1 ? SPEECH_RATES.length - 1 : at
-  return SPEECH_RATES[Math.min(SPEECH_RATES.length - 1, Math.max(0, from + step))] ?? DEFAULT_RATE
+  const speed = Math.min(MAX_SPEED, Math.max(MIN_SPEED, speedOf(rate) + step / 10))
+  return Math.round(Math.round(speed * 10) / 10 * DEFAULT_RATE)
 }
 
-export const rateLabel = (rate: number): string => `${(rate / DEFAULT_RATE).toFixed(2).replace(/0$/, '')}×`
+export const rateLabel = (rate: number): string => `${speedOf(rate).toFixed(1)}×`
 
 export const speechKey = (reply: string): string => {
   let hash = 5381
