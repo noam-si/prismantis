@@ -15,6 +15,7 @@ import { MARK, SCRIPT_SHOW, SCRIPT_TOOL, bashEdits, chipLabel, drawScript, dropR
 import type { SetupStep } from './help'
 import { ESSENTIAL_STEPS, HINT, ISSUE_HINT, KEY_POINT_HINT, NARROW_PANE, narrowHint, SETUP_DONE, SETUP_ESSENTIALS_DONE, SETUP_MORE, SETUP_PANE_KEYS, SETUP_PANE_OPENED, THEME_PREVIEW, findSetup, helpText, languageShowcase, rtlShowcaseText, setupParts, setupSteps, setupText, showcaseText } from './help'
 import { PRESET_NAMES } from './presets'
+import { LIVE, READ_PANE, readerSpot, readerTitle, stepReader } from './reader'
 import { desktopLook } from './desktop'
 import { textRows } from './layout'
 import type { Style } from './theme'
@@ -73,6 +74,8 @@ const latexDir = atom({ plugin: 'prismantis', key: 'dir' } as const, '')
 const unfolded = atom({ plugin: 'prismantis', key: 'unfolded' } as const, [] as string[])
 const sent = atom({ plugin: 'prismantis', key: 'sent' } as const, [])
 const turnEnds = atom({ plugin: 'prismantis', key: 'turnEnds' } as const, [])
+const readerAt = atom({ plugin: 'prismantis', key: 'readerAt' } as const, LIVE)
+const readerTick = atom({ plugin: 'prismantis', key: 'readerTick' } as const, 0)
 const setupAt = atom({ plugin: 'prismantis', key: 'setupAt' } as const, 0)
 const setupFocus = atom({ plugin: 'prismantis', key: 'setupFocus' } as const, '')
 const setupLand = atom({ plugin: 'prismantis', key: 'setupLand' } as const, '')
@@ -645,6 +648,28 @@ const setTheme = async ($: EngineInterface, picked: Picked, name: string): Promi
 const saveSetupPick = async ($: EngineInterface, picked: Picked, step: SetupStep, value: string): Promise<string> =>
   step.key === 'theme' ? setTheme($, picked, value) : saveOption($, step.key, value).then(deny => (deny ? `Could not save ${step.key}: ${deny}` : `${step.title} set to ${value}.`))
 
+const openReader = async ($: EngineInterface): Promise<string> => {
+  await update($, readerAt, () => LIVE)
+  const opened = await $.ui.open({ id: READ_PANE, title: 'prismantis reader', focus: true, closeOnEscape: true })
+  return opened.isPlaced ? 'Opened the reader: ◄ prev and next ► step through replies, Esc closes it.' : `The reader could not open: ${opened.reason}`
+}
+
+const readerPane = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, spot: ReturnType<typeof readerSpot>, text: string, columns: number): RenderElement => {
+  const move = (step: 1 | -1) => () => void update($, readerAt, () => stepReader(spot, step)).catch(() => undefined)
+  const blocks = parse(text, { numbers: style.highlightNumbers, paths: style.highlightPaths })
+  return (
+    <el.Box flexDirection="column" rowGap={1}>
+      <el.Box key="nav" flexDirection="row" columnGap={2}>
+        <el.Button key="prev" variant="secondary" label="◄ prev" onPress={move(-1)} />
+        <el.Text key="spot" bold>{readerTitle(spot)}</el.Text>
+        <el.Button key="next" variant="secondary" label="next ►" onPress={move(1)} />
+        {spot.live ? null : <el.Button key="live" variant="secondary" label="● latest" onPress={() => void update($, readerAt, () => LIVE).catch(() => undefined)} />}
+      </el.Box>
+      <el.Box key="body" flexDirection="column" rowGap={1}>{drawMarkdown($, el, style, blocks, Math.max(MIN_COLUMNS, columns))}</el.Box>
+    </el.Box>
+  )
+}
+
 const SETUP_PANE = 'prismantis-setup'
 
 const SETUP_PICK = 'pick:'
@@ -1052,6 +1077,7 @@ export const register: Register = (on, options) => {
   on('command.run', { command: 'prismantis' }, async ($, e) => {
     const [first, second, third] = e.args.trim().split(/\s+/)
     const [sub, name] = THEME_ARGS.includes(first ?? '') ? ['theme', first] : [first, second]
+    if (sub === 'read') return { text: await openReader($) }
     if (sub === 'demo') return { text: showcaseText(PRESET_NAMES) + languageShowcase(await localeOf($, name)) }
     if (sub === 'setup') return { text: await setup($, picked, e.origin, name, third) }
     if (sub === 'copy') {
@@ -1087,6 +1113,7 @@ export const register: Register = (on, options) => {
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) await settleRuns($, runs)
+    if (e.agentId === undefined) await update($, readerTick, tick => tick + 1)
     if (style.clock !== 'off' && e.agentId === undefined) {
       const at = await $.clock.now()
       await persist($, () => update($, turnEnds, list => withRecord(list, { durationMs: e.durationMs, at })))
@@ -1168,6 +1195,15 @@ export const register: Register = (on, options) => {
     const base = { ...forSurface(style, e, await linkReach($, probes, style)), copyButtons: false, pathLinks: false, images: await imagesOn($, probes, e.surface) }
     const view: SetupView = { el: $.ui.resolve(e), base, options, at, step, current: currentOf(step), columns: e.props.bodyColumns, rows: e.props.scroll.bodyRows, pick: value => void pickInPane($, picked, at, value, currentOf).catch(() => undefined) }
     return setupKeyboardPane($, view, await read($, setupFocus), picked.theme)
+  })
+
+  on('ui.render', { component: 'Pane', requestId: READ_PANE, ...here }, async ($, e) => {
+    await read($, readerTick)
+    const replies = (await $.session.messages()).filter(m => m.role === 'assistant' && m.text.trim())
+    const spot = readerSpot(replies.length, await read($, readerAt))
+    const drawn = { ...forSurface(style, e, await linkReach($, probes, style)), images: await imagesOn($, probes, e.surface) }
+    const text = replies[spot.index]?.text ?? 'Nothing to read yet. Replies show here as they arrive.'
+    return readerPane($, $.ui.resolve(e), drawn, spot, text, e.props.bodyColumns)
   })
 
   on('ui.render', { component: 'InfoNotice', ...here }, async (_$, e, next) =>
