@@ -97,7 +97,7 @@ test('listenButton shows − 1.0× + ▶ listen beside ⧉ copy reply and speaks
   expect(await labelsOf(ui)).toContain('▶ listen')
 })
 
-test('while reading only ⏸ pause and ■ stop show; the speed controls hide', { options: { listenButton: true } }, async ($, on) => {
+test('while reading − speed + stay, with ⏸ pause and ■ stop', { options: { listenButton: true } }, async ($, on) => {
   speechEnv(on, true)
   gatedSpeech(on)
   await startSession($, on)
@@ -106,7 +106,7 @@ test('while reading only ⏸ pause and ■ stop show; the speed controls hide', 
   await ui.press({ key: 'toggle' })
   await settle()
   const playing = (await labelsOf(ui)).filter(label => ['−', '+', '▶ listen', '▶ resume', '⏸ pause', '■ stop'].includes(String(label)))
-  expect(playing).toEqual(['⏸ pause', '■ stop'])
+  expect(playing).toEqual(['−', '+', '⏸ pause', '■ stop'])
   await ui.press({ key: 'stop' })
   await settle()
 })
@@ -154,9 +154,29 @@ test('changing the speed while paused keeps the place: ▶ resume speaks on at t
   await ui.press({ key: 'toggle' })
   await settle()
   const text = speechText(reply)
-  expect(speech.spoken.map(call => [call.argv[2], call.input])).toEqual([['175', text], ['193', text.slice(text.indexOf('Name, Value.'))]])
+  expect(speech.spoken.map(call => [call.argv[2], call.input])).toEqual([['175', text], ['210', text.slice(text.indexOf('Name, Value.'))]])
   await ui.press({ key: 'stop' })
   await settle()
+})
+
+test('+ while reading pauses, saves the new speed and resumes from the current sentence at it', { options: { listenButton: true } }, async ($, on) => {
+  const clock = speechEnv(on, true)
+  const speech = gatedSpeech(on)
+  const saved = recordConfig(on)
+  await startSession($, on)
+  const ui = await $.ui.mount(mount)
+  await ui.press({ key: 'toggle' })
+  await settle()
+  await clock.advance(3000)
+  await ui.press({ key: 'faster' })
+  await settle()
+  const text = speechText(reply)
+  expect(speech.spoken.map(call => [call.argv[2], call.input])).toEqual([['175', text], ['210', text.slice(text.indexOf('Name, Value.'))]])
+  expect(await labelsOf(ui)).toContain('⏸ pause')
+  expect(saved).toEqual([{ key: 'prismantis.listenRate', value: 210 }])
+  await ui.press({ key: 'stop' })
+  await settle()
+  expect(speech.spoken).toHaveLength(2)
 })
 
 test('■ stop forgets the place: the next ▶ listen starts from the top', { options: { listenButton: true } }, async ($, on) => {
@@ -195,11 +215,11 @@ test('+ before playing sets the speed of the next reading and saves it as listen
   const ui = await $.ui.mount(mount)
   await ui.press({ key: 'faster' })
   await settle()
-  expect((await ui.findAll({ text: /^1\.1×$/ })).length).toBeGreaterThan(0)
+  expect((await ui.findAll({ text: /^1\.2×$/ })).length).toBeGreaterThan(0)
   await ui.press({ key: 'toggle' })
   await settle()
-  expect(speech.spoken[0]!.argv).toEqual(['/usr/bin/say', '-r', '193', '-f', '-'])
-  expect(saved).toEqual([{ key: 'prismantis.listenRate', value: 193 }])
+  expect(speech.spoken[0]!.argv).toEqual(['/usr/bin/say', '-r', '210', '-f', '-'])
+  expect(saved).toEqual([{ key: 'prismantis.listenRate', value: 210 }])
   await ui.press({ key: 'toggle' })
   await settle()
 })
@@ -214,7 +234,7 @@ test('− before playing slows the next reading', { options: { listenButton: tru
   await settle()
   await ui.press({ key: 'toggle' })
   await settle()
-  expect(speech.spoken[0]!.argv[2]).toBe('158')
+  expect(speech.spoken[0]!.argv[2]).toBe('140')
   await ui.press({ key: 'toggle' })
   await settle()
 })
@@ -231,16 +251,16 @@ test('a saved listenRate is the speed the next reading starts at', { options: { 
   await settle()
 })
 
-test('speed steps by 0.1× from 1.0× and stays between 0.5× and 2.5×', async () => {
+test('speed steps by 0.2× from 1.0× and stays between 0.4× and 2.4×', async () => {
   expect(rateLabel(DEFAULT_RATE)).toBe('1.0×')
-  expect(rateLabel(stepRate(DEFAULT_RATE, 1))).toBe('1.1×')
-  expect(rateLabel(stepRate(stepRate(DEFAULT_RATE, 1), 1))).toBe('1.2×')
-  expect(rateLabel(stepRate(DEFAULT_RATE, -1))).toBe('0.9×')
+  expect(rateLabel(stepRate(DEFAULT_RATE, 1))).toBe('1.2×')
+  expect(rateLabel(stepRate(stepRate(DEFAULT_RATE, 1), 1))).toBe('1.4×')
+  expect(rateLabel(stepRate(DEFAULT_RATE, -1))).toBe('0.8×')
   let rate = DEFAULT_RATE
   for (let i = 0; i < 30; i++) rate = stepRate(rate, 1)
-  expect(rateLabel(rate)).toBe('2.5×')
+  expect(rateLabel(rate)).toBe('2.4×')
   for (let i = 0; i < 40; i++) rate = stepRate(rate, -1)
-  expect(rateLabel(rate)).toBe('0.5×')
+  expect(rateLabel(rate)).toBe('0.4×')
 })
 
 test('listen without macOS speech says so and runs nothing', { options: { listenButton: true } }, async ($, on) => {

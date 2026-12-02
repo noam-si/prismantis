@@ -557,7 +557,7 @@ const replyButtons = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['
 }
 
 const SAY = '/usr/bin/say'
-const player = { stream: null as ReturnType<EngineInterface['process']['spawn']> | null, key: '', text: '', from: 0, rate: 0, startedAt: 0, run: 0 }
+const player = { stream: null as ReturnType<EngineInterface['process']['spawn']> | null, key: '', text: '', from: 0, rate: 0, startedAt: 0, run: 0, resuming: false }
 
 const listenButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, reply: string): RenderElement | null => {
   if (!style.listenButton) return null
@@ -569,11 +569,12 @@ const listenButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['
   const paused = mine && view.paused
   const failed = (e: unknown) => $.ui.toast(`▶ listen: ${e instanceof Error ? e.message : String(e)}`)
   const press = (action: () => Promise<unknown>) => () => void action().catch(failed)
+  if (mine && view.resumeAfterSave) $.clock.after(0, () => void resumeAfterSave($, reply).catch(failed))
   return (
     <el.Box key="listen" columnGap={1}>
-      {playing ? null : <el.Button key="slower" {...look} label="−" onPress={press(() => changeRate($, rate, -1))} />}
-      {playing ? null : <el.Text key="rate" dimColor>{rateLabel(rate)}</el.Text>}
-      {playing ? null : <el.Button key="faster" {...look} label="+" onPress={press(() => changeRate($, rate, 1))} />}
+      <el.Button key="slower" {...look} label="−" onPress={press(() => changeRate($, rate, -1))} />
+      <el.Text key="rate" dimColor>{rateLabel(rate)}</el.Text>
+      <el.Button key="faster" {...look} label="+" onPress={press(() => changeRate($, rate, 1))} />
       <el.Button key="toggle" {...look} label={playing ? '⏸ pause' : paused ? '▶ resume' : '▶ listen'} onPress={press(() => (playing ? pauseSpeech($) : playSpeech($, reply, rate)))} />
       {playing || paused ? <el.Button key="stop" {...look} label="■ stop" onPress={press(() => stopSpeech($))} /> : null}
     </el.Box>
@@ -602,12 +603,15 @@ const speakRest = async ($: EngineInterface, rate: number) => {
 }
 
 const pauseSpeech = async ($: EngineInterface) => {
+  if (!(await markPlace($))) return resetPlayer($)
+  await update($, listening, view => ({ ...view, key: player.key, playing: false, paused: true, from: player.from }))
+}
+
+const markPlace = async ($: EngineInterface): Promise<boolean> => {
   const elapsed = (await $.clock.now()) - player.startedAt
   haltPlayer()
   player.from = resumeOffset(player.text, player.from, wordsSpoken(elapsed, player.rate))
-  const done = player.from >= player.text.length
-  if (done) return resetPlayer($)
-  await update($, listening, view => ({ ...view, key: player.key, playing: false, paused: true, from: player.from }))
+  return player.from < player.text.length
 }
 
 const stopSpeech = async ($: EngineInterface) => {
@@ -617,12 +621,36 @@ const stopSpeech = async ($: EngineInterface) => {
 
 const resetPlayer = async ($: EngineInterface) => {
   Object.assign(player, { stream: null, key: '', text: '', from: 0 })
-  await update($, listening, view => ({ ...view, key: '', playing: false, paused: false, from: 0 }))
+  await update($, listening, view => ({ ...view, key: '', playing: false, paused: false, from: 0, resumeAfterSave: false }))
 }
 
 const changeRate = async ($: EngineInterface, current: number, step: 1 | -1) => {
   const rate = stepRate(current, step)
-  await update($, listening, view => ({ ...view, rate }))
+  if (!player.stream) {
+    await update($, listening, view => ({ ...view, rate }))
+    return saveRate($, rate)
+  }
+  const reply = player.text
+  if (!(await markPlace($))) return resetPlayer($)
+  await update($, listening, view => ({ ...view, key: player.key, rate, playing: false, paused: true, from: player.from, resumeAfterSave: true }))
+  await saveRate($, rate)
+  if (player.text === reply) await resumeAfterSave($)
+}
+
+const resumeAfterSave = async ($: EngineInterface, reply?: string) => {
+  const view = await read($, listening)
+  if (!view.resumeAfterSave || player.resuming) return
+  player.resuming = true
+  try {
+    await update($, listening, current => ({ ...current, resumeAfterSave: false }))
+    if (reply === undefined) await speakRest($, view.rate)
+    else await playSpeech($, reply, view.rate)
+  } finally {
+    player.resuming = false
+  }
+}
+
+const saveRate = async ($: EngineInterface, rate: number) => {
   const saved = await $.config.set({ key: 'prismantis.listenRate', value: rate }).then(r => !r.deny, () => false)
   if (!saved) $.ui.toast(`Speech speed ${rateLabel(rate)} (not saved for next session)`)
 }
